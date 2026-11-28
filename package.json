@@ -1,0 +1,19 @@
+{
+  "name": "grain-therapy",
+  "private": true,
+  "version": "1.0.0",
+  "description": "粒粒分明 · Grain Therapy — 沉浸式谷物分拣解压游戏",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build && node scripts/singlefile.mjs",
+    "preview": "vite preview --host",
+    "typecheck": "tsc --noEmit",
+    "singlefile": "node scripts/singlefile.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "5.9",
+    "vite": "^8.4.0"
+  }
+}
