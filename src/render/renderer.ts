@@ -161,6 +161,21 @@ export class Renderer {
     const ctx = this.ctx;
     const sp = this.sprites!;
     const px = this.px;
+    if (v.handle) {
+      // 握持点指示：指腹下的柔和圆环（真机上多半被手指遮住）
+      const [hx, hy] = v.handle;
+      ctx.save();
+      ctx.globalAlpha = v.alpha * (v.lifted ? 0.12 : 0.28);
+      const g = ctx.createRadialGradient(hx * px, hy * px, 2 * px, hx * px, hy * px, 13 * px);
+      g.addColorStop(0, 'rgba(255,235,200,0.55)');
+      g.addColorStop(0.7, 'rgba(255,235,200,0.12)');
+      g.addColorStop(1, 'rgba(255,235,200,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(hx * px, hy * px, 13 * px, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     const ax = v.ax * px;
     const ay = v.ay * px;
     const L = Math.hypot((v.bx - v.ax) * px, (v.by - v.ay) * px);

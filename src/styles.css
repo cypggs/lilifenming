@@ -268,6 +268,37 @@ canvas {
 .hint.show {
   opacity: 1;
   transform: translateX(-50%) translateY(-50%) translateY(0);
+  pointer-events: auto;
+}
+.hint-close {
+  position: absolute;
+  right: -6px;
+  top: -6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: rgba(60, 62, 68, 0.95);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+.hint-close svg {
+  width: 12px;
+  height: 12px;
+}
+.zone-label.wrong .name,
+.zone-label.wrong .count {
+  color: #f0b35a;
+  animation: shake 0.45s ease;
+}
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  50% { transform: translateX(3px); }
+  75% { transform: translateX(-2px); }
 }
 
 /* ---------- 底部工具栏 ---------- */

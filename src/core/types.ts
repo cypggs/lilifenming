@@ -55,4 +55,6 @@ export interface PointerInfo {
   y: number;
   down: boolean;
   touch: boolean;
+  /** 本帧是否移动过（用于混合设备上的控制权判定） */
+  moved: boolean;
 }

@@ -17,6 +17,7 @@ export interface HudHandlers {
   onRegenerate(): void;
   onSettingsChange(patch: Partial<Settings>): void;
   onResetSettings(): void;
+  onCloseHint(): void;
 }
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] {
@@ -138,9 +139,14 @@ export class Hud {
     r.appendChild(lr);
     r.appendChild(ll);
 
-    // 提示
+    // 提示（可关闭）
     const hint = h('div', 'hint');
     hint.id = 'hint';
+    const hintClose = h('button', 'hint-close', ICONS.close);
+    hintClose.type = 'button';
+    hintClose.setAttribute('aria-label', '关闭提示');
+    hintClose.addEventListener('click', () => this.handlers.onCloseHint());
+    hint.appendChild(hintClose);
     r.appendChild(hint);
 
     // 底部工具栏
@@ -331,10 +337,15 @@ export class Hud {
       this.labelRice.style.display = '';
       this.labelLentil.style.display = '';
     }
-    // 提示放在堆与收集区之间的空白带中间
-    const pileBottom = (layout.pile.cy + layout.pile.ry) * px;
-    const zoneTop = rr.y * px;
-    this.hint.style.top = `${(pileBottom + zoneTop) / 2}px`;
+    // 提示位置：触控 → 手部区域中间；桌面 → 堆与收集区之间的空白带
+    const pfBottomCss = (layout.pf.y + layout.pf.h) * px;
+    if (layout.touch && layout.handCss > 0) {
+      this.hint.style.top = `${(pfBottomCss + layout.cssH - layout.bottomCss) / 2}px`;
+    } else {
+      const pileBottom = (layout.pile.cy + layout.pile.ry) * px;
+      const zoneTop = rr.y * px;
+      this.hint.style.top = `${(pileBottom + zoneTop) / 2}px`;
+    }
     this.hint.style.bottom = 'auto';
   }
 
@@ -343,8 +354,19 @@ export class Hud {
       this.hint.classList.remove('show');
       return;
     }
-    this.hint.textContent = text;
+    const close = this.hint.querySelector('.hint-close') as HTMLElement;
+    this.hint.textContent = '';
+    this.hint.appendChild(document.createTextNode(text));
+    this.hint.appendChild(close);
     this.hint.classList.add('show');
+  }
+
+  /** 放错区域：标签短暂变琥珀色并轻微抖动 */
+  flashZone(zone: 'rice' | 'lentil'): void {
+    const el = zone === 'rice' ? this.labelRice : this.labelLentil;
+    el.classList.remove('wrong');
+    void el.offsetWidth;
+    el.classList.add('wrong');
   }
 
   openSettings(open: boolean): void {

@@ -213,6 +213,11 @@ export class AudioEngine {
       this.tone(f * 2, 0.03, 0.5, 'sine', 1, i * 0.14);
     });
   }
+  /** 放错区域：柔和的低音提示 */
+  wrong(): void {
+    this.tone(196, 0.07, 0.28, 'sine', 0.9);
+    this.noiseHit(500, 1.2, 0.05, 0.08, 'lowpass');
+  }
   uiClick(): void {
     this.noiseHit(2500, 4, 0.04, 0.02, 'highpass');
   }

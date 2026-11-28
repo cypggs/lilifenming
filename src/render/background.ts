@@ -44,6 +44,16 @@ export function renderBackground(canvas: HTMLCanvasElement, layout: Layout, dpr:
     drawZone(ctx, layout.zones.lentil, px, 'rgba(240,160,60,0.9)');
   }
 
+  // 触控布局：游戏区下缘一道柔和的“桌边”阴影，提示手部区域从这里开始
+  if (layout.touch && layout.handCss > 0) {
+    const edgeY = (layout.pf.y + layout.pf.h) * px;
+    const eg = ctx.createLinearGradient(0, edgeY - 2, 0, edgeY + 28 * px);
+    eg.addColorStop(0, 'rgba(0,0,0,0.28)');
+    eg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = eg;
+    ctx.fillRect(0, edgeY - 2, W, 28 * px + 2);
+  }
+
   // 暗角
   g = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.35, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
   g.addColorStop(0, 'rgba(0,0,0,0)');

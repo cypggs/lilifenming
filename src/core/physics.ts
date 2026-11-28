@@ -39,18 +39,42 @@ const IMPACT_MIN = 60;
 const PAIR_MARGIN = 2.0;
 const CORR_BUDGET = 4.0; // 单步内单个颗粒允许的求解器总位移（单位）
 
+/** 运动学胶囊（竹签）：当前两端点 + 上一步两端点（用于扫掠与沿签身变化的接触点速度） */
 export interface Capsule {
   ax: number;
   ay: number;
   bx: number;
   by: number;
+  pax: number;
+  pay: number;
+  pbx: number;
+  pby: number;
   r: number;
-  vx: number;
-  vy: number;
 }
 
 export function makeCapsule(): Capsule {
-  return { ax: 0, ay: 0, bx: 0, by: 0, r: 2, vx: 0, vy: 0 };
+  return { ax: 0, ay: 0, bx: 0, by: 0, pax: 0, pay: 0, pbx: 0, pby: 0, r: 2 };
+}
+
+/** 胶囊上参数 u∈[0,1] 处的速度 */
+function capsuleVelocity(s: Capsule, u: number, dt: number, out: Float64Array): void {
+  const vax = (s.ax - s.pax) / dt;
+  const vay = (s.ay - s.pay) / dt;
+  const vbx = (s.bx - s.pbx) / dt;
+  const vby = (s.by - s.pby) / dt;
+  out[0] = vax + (vbx - vax) * u;
+  out[1] = vay + (vby - vay) * u;
+}
+
+/** 接触点在胶囊上的参数 */
+function capsuleParam(s: Capsule, cx: number, cy: number): number {
+  const dx = s.bx - s.ax;
+  const dy = s.by - s.ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-9) return 0;
+  let u = ((cx - s.ax) * dx + (cy - s.ay) * dy) / len2;
+  u = u < 0 ? 0 : u > 1 ? 1 : u;
+  return u;
 }
 
 const MASS_REF = 80; // 参考质量：面积 80 的颗粒质量为 1
@@ -494,7 +518,7 @@ export class Physics {
     const damp = Math.exp(-TABLE_DAMP * dt);
     const angDamp = Math.exp(-ANG_DAMP * dt);
     for (let i = 0; i < n; i++) this.integrate(i, g[i], damp, angDamp, dt);
-    for (const s of sticks) if (s.vx !== 0 || s.vy !== 0) this.sweepStick(s, dt);
+    for (const s of sticks) if (s.ax !== s.pax || s.ay !== s.pay || s.bx !== s.pbx || s.by !== s.pby) this.sweepStick(s, dt);
     // 预通行：竹签先推开并唤醒颗粒，保证它们的邻居对进入宽相
     for (const s of sticks) this.solveStickPosition(s);
     const count = this.sweep();
@@ -505,7 +529,7 @@ export class Physics {
     }
     for (let it = 0; it < this.velIterations; it++) {
       for (let p = 0; p < count; p++) this.solvePairVelocity(this.pairA[p], this.pairB[p]);
-      for (const s of sticks) this.solveStickVelocity(s);
+      for (const s of sticks) this.solveStickVelocity(s, dt);
     }
     this.solveWallVelocity();
     this.finish(dt);
@@ -609,20 +633,20 @@ export class Physics {
   }
 
   private sweepStick(s: Capsule, dt: number): void {
-    const dx = s.vx * dt;
-    const dy = s.vy * dt;
-    const dist = Math.hypot(dx, dy);
+    const dax = s.ax - s.pax;
+    const day = s.ay - s.pay;
+    const dbx = s.bx - s.pbx;
+    const dby = s.by - s.pby;
+    const dist = Math.max(Math.hypot(dax, day), Math.hypot(dbx, dby));
     const steps = Math.min(16, Math.max(1, Math.ceil(dist / 2)));
     const g = this.grains;
     const n = g.length;
     for (let k = 1; k <= steps; k++) {
       const t = k / steps;
-      const ox = -dx * (1 - t);
-      const oy = -dy * (1 - t);
-      const ax = s.ax + ox;
-      const ay = s.ay + oy;
-      const bx = s.bx + ox;
-      const by = s.by + oy;
+      const ax = s.pax + dax * t;
+      const ay = s.pay + day * t;
+      const bx = s.pbx + dbx * t;
+      const by = s.pby + dby * t;
       const rr = s.r + 2;
       const minx = Math.min(ax, bx) - rr;
       const maxx = Math.max(ax, bx) + rr;
@@ -640,6 +664,15 @@ export class Physics {
           this.updateExtents(i, b);
         }
         if (b.sleeping) continue;
+        // 签身旋转：接触点速度沿签身线性变化
+        const q = (k - 1) / steps;
+        const vax = (ax - (s.pax + dax * q)) / dt;
+        const vay = (ay - (s.pay + day * q)) / dt;
+        const vbx = (bx - (s.pbx + dbx * q)) / dt;
+        const vby = (by - (s.pby + dby * q)) / dt;
+        const u = capsuleParam(s, cx, cy);
+        const svx = vax + (vbx - vax) * u;
+        const svy = vay + (vby - vay) * u;
         let vx = this.vx[i];
         let vy = this.vy[i];
         let w = this.w[i];
@@ -647,8 +680,8 @@ export class Physics {
         const ry = cy - b.y;
         const vcx = vx - w * ry;
         const vcy = vy + w * rx;
-        const rvx = vcx - s.vx;
-        const rvy = vcy - s.vy;
+        const rvx = vcx - svx;
+        const rvy = vcy - svy;
         const vn = rvx * nx + rvy * ny;
         if (vn < 0) {
           const raN = rx * ny - ry * nx;
@@ -839,6 +872,7 @@ export class Physics {
   }
 
   private aabb = new Float64Array(4);
+  private sv = new Float64Array(2);
 
   private solveStickPosition(s: Capsule): void {
     const box = this.aabb;
@@ -936,7 +970,7 @@ export class Physics {
     }
   }
 
-  private solveStickVelocity(s: Capsule): void {
+  private solveStickVelocity(s: Capsule, dt: number): void {
     const box = this.aabb;
     this.stickAABB(s, box);
     const g = this.grains;
@@ -948,6 +982,7 @@ export class Physics {
       if (b.gripped || b.sleeping) continue;
       if (!contactStick(s.ax, s.ay, s.bx, s.by, s.r, b, 0.5) && !contactTip(s.ax, s.ay, b, 0.5)) continue;
       const { nx, ny, cx, cy } = CT;
+      capsuleVelocity(s, capsuleParam(s, cx, cy), dt, this.sv);
       let vx = this.vx[i];
       let vy = this.vy[i];
       let w = this.w[i];
@@ -955,8 +990,8 @@ export class Physics {
       const ry = cy - b.y;
       const vcx = vx - w * ry;
       const vcy = vy + w * rx;
-      const rvx = vcx - s.vx;
-      const rvy = vcy - s.vy;
+      const rvx = vcx - this.sv[0];
+      const rvy = vcy - this.sv[1];
       const vn = rvx * nx + rvy * ny;
       if (vn >= 0) continue;
       const raN = rx * ny - ry * nx;

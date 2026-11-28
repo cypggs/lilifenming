@@ -8,8 +8,9 @@ export class Input {
   pointers = new Map<number, PointerInfo>();
   /** 是否使用鼠标设备（用于提示文案）；启动时按媒体查询预判 */
   hasMouse = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-  touchOffsetCss = 18;
   scale = 1;
+  /** 最近一次触摸抬起是否为系统取消（来电、掌触误判等）——取消不触发夹取 */
+  lastUpWasCancel = false;
   onFirstInteraction: (() => void) | null = null;
   private interacted = false;
 
@@ -17,12 +18,9 @@ export class Input {
 
   attach(): void {
     const el = this.el;
-    const toWorld = (cx: number, cy: number, touch: boolean) => {
+    const toWorld = (cx: number, cy: number) => {
       const rect = el.getBoundingClientRect();
-      const x = (cx - rect.left) / this.scale;
-      let y = (cy - rect.top) / this.scale;
-      if (touch) y -= this.touchOffsetCss / this.scale;
-      return { x, y };
+      return { x: (cx - rect.left) / this.scale, y: (cy - rect.top) / this.scale };
     };
     const first = () => {
       if (!this.interacted) {
@@ -42,8 +40,9 @@ export class Input {
         }
         const touch = e.pointerType !== 'mouse';
         if (!touch) this.hasMouse = true;
-        const w = toWorld(e.clientX, e.clientY, touch);
-        this.pointers.set(e.pointerId, { id: e.pointerId, x: w.x, y: w.y, down: true, touch });
+        const w = toWorld(e.clientX, e.clientY);
+        this.pointers.set(e.pointerId, { id: e.pointerId, x: w.x, y: w.y, down: true, touch, moved: false });
+        this.lastUpWasCancel = false;
         first();
       },
       { passive: false },
@@ -55,13 +54,14 @@ export class Input {
         const touch = e.pointerType !== 'mouse';
         if (!touch) this.hasMouse = true;
         const p = this.pointers.get(e.pointerId);
-        const w = toWorld(e.clientX, e.clientY, touch);
+        const w = toWorld(e.clientX, e.clientY);
         if (p) {
+          p.moved = p.moved || Math.abs(p.x - w.x) + Math.abs(p.y - w.y) > 0.01;
           p.x = w.x;
           p.y = w.y;
         } else if (!touch) {
           // 鼠标悬停：存在但未按下
-          this.pointers.set(e.pointerId, { id: e.pointerId, x: w.x, y: w.y, down: false, touch: false });
+          this.pointers.set(e.pointerId, { id: e.pointerId, x: w.x, y: w.y, down: false, touch: false, moved: true });
         }
       },
       { passive: true },
@@ -77,14 +77,23 @@ export class Input {
       }
     };
     el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', (e) => this.pointers.delete(e.pointerId));
+    el.addEventListener('pointercancel', (e) => {
+      this.pointers.delete(e.pointerId);
+      this.lastUpWasCancel = true;
+    });
     el.addEventListener('pointerleave', (e) => {
       if (e.pointerType === 'mouse' && !this.pointers.get(e.pointerId)?.down) this.pointers.delete(e.pointerId);
     });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
-    window.addEventListener('blur', () => this.pointers.clear());
+    window.addEventListener('blur', () => {
+      this.pointers.clear();
+      this.lastUpWasCancel = true;
+    });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.pointers.clear();
+      if (document.hidden) {
+        this.pointers.clear();
+        this.lastUpWasCancel = true;
+      }
     });
     // 防止 iOS 双击缩放 / 橡皮筋
     el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });

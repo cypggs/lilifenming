@@ -38,6 +38,8 @@ export interface GameEvents {
   onFirstSort(): void;
   onAssistChanged(): void;
   onProgress(): void;
+  onWrongZone(zone: 'rice' | 'lentil'): void;
+  onSecondFinger(): void;
 }
 
 const ASSIST_PER_USE = 10;
@@ -51,7 +53,21 @@ export class Game {
   effects = new Effects();
   settings: Settings;
   audio: AudioEngine;
-  events: GameEvents = { onCounts() {}, onComplete() {}, onToast() {}, onFirstSort() {}, onAssistChanged() {}, onProgress() {} };
+  events: GameEvents = { onCounts() {}, onComplete() {}, onToast() {}, onFirstSort() {}, onAssistChanged() {}, onProgress() {}, onWrongZone() {}, onSecondFinger() {} };
+  /** 触觉反馈（支持的设备） */
+  private lastHaptic = 0;
+  haptic(ms: number): void {
+    const nav = navigator as Navigator & { vibrate?: (p: number) => boolean };
+    if (!nav.vibrate) return;
+    const now = performance.now();
+    if (now - this.lastHaptic < 90) return;
+    this.lastHaptic = now;
+    try {
+      nav.vibrate(ms);
+    } catch {
+      /* ignore */
+    }
+  }
   stickEvents: StickEvents;
 
   riceInZone = 0;
@@ -89,8 +105,27 @@ export class Game {
     this.mode = settings.mode;
     this.stats = loadStats();
     this.stickEvents = {
-      onGrip: () => this.audio.grip(),
-      onRelease: () => this.audio.release(),
+      onGrip: (g) => {
+        this.audio.grip();
+        this.haptic(12);
+        this.effects.addPop(g.x, g.y, g.type, performance.now());
+      },
+      onRelease: (g) => {
+        this.audio.release();
+        this.haptic(8);
+        // 放错区域：轻微提示（不消失、不传送）
+        const zones = this.layout.zones;
+        if (zones) {
+          const wrong = g.type === RICE ? zones.lentil.rect : zones.rice.rect;
+          if (inRect(wrong, g.x, g.y)) {
+            this.audio.wrong();
+            this.events.onWrongZone(g.type === RICE ? 'lentil' : 'rice');
+          }
+        }
+      },
+      onSecondFinger: () => {
+        this.events.onSecondFinger();
+      },
     };
     this.sticks.events = this.stickEvents;
   }
@@ -102,6 +137,7 @@ export class Game {
     this.layout = layout;
     this.physics.walls = { x0: layout.pf.x, y0: layout.pf.y, x1: layout.pf.x + layout.pf.w, y1: layout.pf.y + layout.pf.h };
     this.sticks.bottom = layout.pf.y + layout.pf.h;
+    if (layout.stickLength > 0) this.sticks.length = layout.stickLength;
     if (old && old.pf.w > 0 && old.pf.h > 0 && this.physics.grains.length) {
       for (const g of this.physics.grains) {
         g.x = layout.pf.x + ((g.x - old.pf.x) / old.pf.w) * layout.pf.w;
@@ -332,7 +368,7 @@ export class Game {
   // ------------------------------------------------------------------ 主循环
 
   /** 物理步 */
-  step(dt: number, pointers: Map<number, PointerInfo>, now: number): void {
+  step(dt: number, pointers: Map<number, PointerInfo>, now: number, cancelUp = false): void {
     for (const g of this.physics.grains) {
       if (g.entering) {
         // 滑入期间保持向下的最小速度，直到完全进入游戏区
@@ -344,7 +380,7 @@ export class Game {
     this.sticks.mode = this.settings.stickMode;
     this.sticks.radius = this.settings.stickRadius;
     this.sticks.sensitivity = this.settings.sensitivity;
-    this.sticks.update(dt, pointers, this.physics.grains, now);
+    this.sticks.update(dt, pointers, this.physics.grains, now, cancelUp);
     this.physics.step(this.sticks.caps, dt);
   }
 

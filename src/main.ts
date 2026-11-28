@@ -30,6 +30,25 @@ let layout: Layout | null = null;
 let hintDismissed = false;
 let hintTimer = 0;
 let regenTimer = 0;
+/** 触控设备（手机/平板）：使用握持模型 + 手部区域布局 */
+const coarse = window.matchMedia('(hover: none) and (pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+let touchLayout = coarse;
+/** 各模式首次提示是否已展示（持久化） */
+const HINT_KEY = 'gt.hints.v1';
+let seenHints = new Set<string>();
+try {
+  seenHints = new Set(JSON.parse(localStorage.getItem(HINT_KEY) || '[]'));
+} catch {
+  seenHints = new Set();
+}
+function markHint(key: string): void {
+  seenHints.add(key);
+  try {
+    localStorage.setItem(HINT_KEY, JSON.stringify(Array.from(seenHints)));
+  } catch {
+    /* ignore */
+  }
+}
 
 const hud = new Hud(uiRoot, {
   onMode(m) {
@@ -52,6 +71,11 @@ const hud = new Hud(uiRoot, {
     hud.setStickMode(m);
     hintDismissed = false;
     showHint(true);
+  },
+  onCloseHint() {
+    hintDismissed = true;
+    hud.setHint(null);
+    markHint(hintKey());
   },
   onToggleSound() {
     audio.ensure();
@@ -155,7 +179,23 @@ game.events = {
   onAssistChanged() {
     syncAssist();
   },
+  onWrongZone(zone) {
+    hud.flashZone(zone);
+    const now = performance.now();
+    if (now - lastWrongToast > 6000) {
+      lastWrongToast = now;
+      hud.toast(zone === 'rice' ? '这是大米的收集区，扁豆要放到右边' : '这是扁豆的收集区，大米要放到左边');
+    }
+  },
+  onSecondFinger() {
+    if (touchLayout && !seenHints.has('two') && !hintDismissed) {
+      hud.setHint('双手握住竹签底部，用竹签尖端拨动颗粒');
+      markHint('two');
+      armHintAutoHide();
+    }
+  },
 };
+let lastWrongToast = -1e9;
 
 function syncAssist(): void {
   hud.setAssist(settings.mode === 'challenge' ? game.assistLeft : null);
@@ -167,23 +207,45 @@ function afterSceneChange(): void {
   syncAssist();
   if (settings.mode === 'challenge') hud.setProgress(0, game.totalRice + game.totalLentil, game.elapsed);
   hintDismissed = false;
-  showHint(true);
+  showHint(false);
   if (layout) hud.setZones(layout);
 }
 
-function showHint(force = false): void {
-  if (hintDismissed && !force) return;
+function hintKey(): string {
+  const dev = touchLayout ? 'touch' : 'mouse';
+  if (game.mode === 'zen') return 'zen';
+  return `${dev}-${settings.stickMode}`;
+}
+
+function hintFor(): string {
+  if (game.mode === 'zen') return '随意整理、归类、摆放。没有目标，没有评价。';
+  if (touchLayout) {
+    if (settings.stickMode === 'dual') return '按住竹签底部，移动到颗粒附近，松开夹取；再次拖动，松开放入收集区。';
+    return '按住竹签底部，用签尖拨动颗粒；双指可同时握住两根竹签。';
+  }
   const touch = !input.hasMouse;
-  let text: string;
-  if (game.mode === 'zen') text = '随意整理、归类、摆放。没有目标，没有评价。';
-  else if (settings.stickMode === 'single') text = touch ? '按住并拖动竹签，把大米拨到左下、扁豆拨到右下' : '按住拖动竹签拨动颗粒：大米拨到左下，扁豆拨到右下';
-  else text = touch ? '单指移动双签，双指靠近夹住颗粒，抬指放下' : '移到颗粒上方，按住让双签闭合夹取，拖到区域后松开';
-  hud.setHint(text);
+  if (settings.stickMode === 'single') return touch ? '按住并拖动竹签，把大米拨到左下、扁豆拨到右下' : '按住拖动竹签拨动颗粒：大米拨到左下，扁豆拨到右下';
+  return touch ? '单指移动双签，双指靠近夹住颗粒，抬指放下' : '移到颗粒上方，按住让双签闭合夹取，拖到区域后松开';
+}
+
+function armHintAutoHide(ms = 14000): void {
   window.clearTimeout(hintTimer);
   hintTimer = window.setTimeout(() => {
     hintDismissed = true;
     hud.setHint(null);
-  }, 14000);
+  }, ms);
+}
+
+function showHint(force = false): void {
+  if (hintDismissed && !force) return;
+  const key = hintKey();
+  if (!force && seenHints.has(key)) return;
+  if (!touchLayout && seenHints.has(key)) {
+    // 桌面端保持旧习惯：每次切换模式都短暂提示
+  }
+  hud.setHint(hintFor());
+  markHint(key);
+  armHintAutoHide();
 }
 
 function resize(): void {
@@ -192,7 +254,7 @@ function resize(): void {
   const topH = (uiRoot.querySelector('.topbar') as HTMLElement).getBoundingClientRect().height;
   const bottomH = (uiRoot.querySelector('.toolbar') as HTMLElement).getBoundingClientRect().height;
   const progressH = settings.mode === 'challenge' ? 30 : 0;
-  layout = computeLayout(cssW, cssH, topH + progressH, bottomH, settings.count, game.mode);
+  layout = computeLayout(cssW, cssH, topH + progressH, bottomH, settings.count, game.mode, touchLayout);
   game.setLayout(layout);
   renderer.resize(cssW, cssH, dpr);
   renderer.setUnitPx(layout.scale * dpr);
@@ -203,8 +265,6 @@ function resize(): void {
 
 input.onFirstInteraction = () => {
   audio.ensure();
-  hintDismissed = true;
-  hud.setHint(null);
 };
 
 // ---- 启动 ----
@@ -252,16 +312,25 @@ function loop(now: number): void {
   last = now;
   if (!seenMouse && input.hasMouse) {
     seenMouse = true;
-    if (!hintDismissed) showHint(true);
+    if (!hintDismissed && !touchLayout) showHint(true);
+  }
+  if (!touchLayout && game.sticks.touchActive) {
+    // 混合设备上首次触摸：切换到握持模型布局
+    touchLayout = true;
+    resize();
+    hintDismissed = false;
+    showHint(true);
   }
   game.frame(dt, now);
   acc += dt;
   let steps = 0;
   while (acc >= DT && steps < 4) {
-    game.step(DT, input.pointers, now);
+    game.step(DT, input.pointers, now, input.lastUpWasCancel);
     acc -= DT;
     steps++;
   }
+  if (steps > 0) input.lastUpWasCancel = false;
+  for (const p of input.pointers.values()) p.moved = false;
   if (steps >= 4) acc = 0;
   const imp = game.physics.takeImpacts();
   if (imp[0] > 0) audio.tick(0, imp[0]);
@@ -301,9 +370,11 @@ function loop(now: number): void {
     }
   }
   requestAnimationFrame(loop);
-(window as unknown as { __game: Game; __settings: Settings }).__game = game;
+(window as unknown as { __game: Game; __settings: Settings; __input: Input }).__game = game;
+(window as unknown as { __input: Input }).__input = input;
 (window as unknown as { __settings: Settings }).__settings = settings;
 }
 requestAnimationFrame(loop);
-(window as unknown as { __game: Game; __settings: Settings }).__game = game;
+(window as unknown as { __game: Game; __settings: Settings; __input: Input }).__game = game;
+(window as unknown as { __input: Input }).__input = input;
 (window as unknown as { __settings: Settings }).__settings = settings;
